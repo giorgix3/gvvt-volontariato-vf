@@ -1,0 +1,5 @@
+vendor/
+.env
+.php-cs-fixer.cache
+.phpunit.cache
+.DS_Store

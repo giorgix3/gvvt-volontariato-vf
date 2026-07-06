@@ -1,0 +1,98 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Deploy GVVT Volontariato to FTP web hosting
+#
+# Triggers: push to `main` branch (only when files inside app/ change).
+#
+# Required GitHub repository secrets
+# ───────────────────────────────────
+#   FTP_SERVER          e.g.  ftp.gvvt.ch
+#   FTP_USERNAME        FTP account user
+#   FTP_PASSWORD        FTP account password
+#   FTP_REMOTE_DIR      Remote path, e.g.  /public_html/application/volontariato
+#
+# Application env-vars (injected as environment variables into .env on deploy)
+# ────────────────────────────────────────────────────────────────────────────
+#   VF_BASE_URL         https://www.vereinsflieger.de/interface/rest/
+#   VF_APP_KEY          Vereinsflieger app key
+#   VF_CID              Club ID (integer)
+#   VF_ADMIN_UIDS       Comma-separated UIDs with admin access
+#   APP_MANDATORY_VALUE Mandatory value in CHF (e.g. 600)
+#   APP_ENV             production
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: Build & Deploy to FTP
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '.github/workflows/deploy.yml'
+
+jobs:
+  build-and-deploy:
+    name: Build, install dependencies, deploy via FTP
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout ────────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Setup PHP 8.3 ──────────────────────────────────────────────────
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, json, mbstring, openssl
+          coverage: none
+          tools: composer:v2
+
+      # ── 3. Cache Composer dependencies ────────────────────────────────────
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: composer-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-
+
+      # ── 4. Install production dependencies ────────────────────────────────
+      - name: Install Composer dependencies (no-dev)
+        run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+      # ── 5. Write .env from GitHub secrets (secret management) ─────────────
+      #   Secrets are stored encrypted in GitHub; they are NEVER committed.
+      #   The .env file is created here at build-time and deployed with the app.
+      - name: Generate .env from secrets
+        run: |
+          cat > .env <<EOF
+          VF_BASE_URL=${{ secrets.VF_BASE_URL }}
+          VF_APP_KEY=${{ secrets.VF_APP_KEY }}
+          VF_CID=${{ secrets.VF_CID }}
+          VF_ADMIN_UIDS=${{ secrets.VF_ADMIN_UIDS }}
+          APP_MANDATORY_VALUE=${{ secrets.APP_MANDATORY_VALUE }}
+          APP_ENV=production
+          EOF
+
+      # ── 6. Deploy via FTP ─────────────────────────────────────────────────
+      #   Uses SamKirkland/FTP-Deploy-Action – sends only changed files
+      #   (state tracked via .ftp-deploy-sync-state.json in remote root).
+      - name: Deploy to FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server:           ${{ secrets.FTP_SERVER }}
+          username:         ${{ secrets.FTP_USERNAME }}
+          password:         ${{ secrets.FTP_PASSWORD }}
+          local-dir:        ./
+          server-dir:       ${{ secrets.FTP_REMOTE_DIR }}/
+          # Upload only what is needed – exclude dev files and git metadata
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            **/Tests/**
+            **/tests/**
+            composer.json
+            composer.lock
+            gitignore.txt
